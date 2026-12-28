@@ -68,17 +68,17 @@ static void discarded_mark_rejected(void){
     ra_region_t*r=NULL;ra_config_t c={4096,8192};ra_mark_t a,b,c_mark;
     CHECK(ra_create(&c,&r)==0&&r);
     a=ra_mark(r);
-    CHECK(a.token!=NULL);
+    CHECK(a.chunk!=NULL);
     CHECK(ra_alloc(r,64,8));
     b=ra_mark(r);
-    CHECK(b.token!=NULL);
+    CHECK(b.chunk!=NULL);
     CHECK(ra_rewind(r,a)==0);
     /* Grow beyond B's former usage: usage-only validation used to accept B here. */
     CHECK(ra_alloc(r,256,16));
     CHECK(ra_rewind(r,b)==-1);
     /* A new mark on the new branch is valid, and the ancestor A remains valid. */
     c_mark=ra_mark(r);
-    CHECK(c_mark.token!=NULL);
+    CHECK(c_mark.chunk!=NULL);
     CHECK(ra_rewind(r,c_mark)==0);
     CHECK(ra_rewind(r,a)==0);
     CHECK(ra_rewind(r,b)==-1);
