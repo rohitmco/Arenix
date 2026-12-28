@@ -360,5 +360,6 @@ int ra_prefault(ra_region_t *region) {
 }
 
 uint64_t ra_capabilities(void) {
-    return RA_CAP_PREFAULT | RA_CAP_HUGEPAGES;
+    return RA_CAP_HINTS | RA_CAP_GROUPS | RA_CAP_EPOCHS | RA_CAP_FREE |
+           RA_CAP_HUGEPAGES | RA_CAP_PREFAULT;
 }

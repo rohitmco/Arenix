@@ -1,4 +1,5 @@
 #include "region_alloc.h"
+#include "region_alloc_ext.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -49,4 +50,23 @@ static void reset_pool_reuse(void){
     ra_destroy(r);
 }
 static void invalid(void){ra_region_t*r=NULL;ra_config_t c={64,32};ra_config_ex_t bad={{64,128},UINT32_C(0x80000000)};CHECK(ra_create(&c,&r)==-1&&!r);CHECK(ra_create(NULL,NULL)==-1);CHECK(!ra_alloc(NULL,1,8));CHECK(ra_create_ex(&bad,&r)==-1&&!r);}
-int main(void){lifecycle();alignment();growth_limit();marks();reset_reuse();prefault_existing_and_future_chunks();explicit_prefault();hugepage_best_effort();reset_pool_reuse();invalid();puts("Arenix tests: all 10 groups passed");return 0;}
+
+static void optional_features(void){
+    ra_advanced_t*x=NULL;ra_config_t c={4096,0};
+    void *h,*cold,*g1,*g2,*e1,*e2,*f1,*f2;
+    CHECK(ra_capabilities() & RA_CAP_HINTS);CHECK(ra_capabilities() & RA_CAP_GROUPS);
+    CHECK(ra_capabilities() & RA_CAP_EPOCHS);CHECK(ra_capabilities() & RA_CAP_FREE);
+    CHECK(ra_advanced_create(&c,2,&x)==0&&x);
+    h=ra_alloc_hint(x,32,16,RA_HINT_HOT);cold=ra_alloc_hint(x,32,16,RA_HINT_COLD);
+    CHECK(h&&cold&&h!=cold);
+    g1=ra_alloc_group(x,42,32,16);g2=ra_alloc_group(x,42,32,16);CHECK(g1&&g2);CHECK((uintptr_t)g2-(uintptr_t)g1<=64u);
+    e1=ra_epoch_alloc(x,32,16);CHECK(e1);CHECK(ra_epoch_rotate(x)==0);
+    e2=ra_epoch_alloc(x,32,16);CHECK(e2&&e1!=e2);CHECK(ra_epoch_rotate(x)==0);CHECK(ra_epoch_alloc(x,32,16)==e1);
+    f1=ra_alloc_reusable(x,48,16);f2=ra_alloc_reusable(x,96,16);CHECK(f1&&f2);
+    CHECK(ra_free_reusable(x,f1)==0);CHECK(ra_free_reusable(x,f2)==0);
+    CHECK(ra_alloc_reusable(x,64,16)==f2); /* most recently freed first */
+    CHECK(ra_free_reusable(x,f2)==0);CHECK(ra_free_reusable(x,f2)==-1);
+    ra_advanced_reset(x);ra_advanced_destroy(x);
+}
+
+int main(void){lifecycle();alignment();growth_limit();marks();reset_reuse();prefault_existing_and_future_chunks();explicit_prefault();hugepage_best_effort();reset_pool_reuse();optional_features();invalid();puts("Arenix tests: all 11 groups passed");return 0;}

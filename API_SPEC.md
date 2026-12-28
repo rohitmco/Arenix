@@ -1,32 +1,44 @@
 # Arenix provisional API specification
 
-**Not the official ACM specification.** This API was authored from the assignment brief because the official header and contract were not present in the supplied files. Reconcile it with the official contract if found.
+**This is not the official ACM API specification.** It documents the local interface created because the Project Drive `region_alloc.h` and `API_SPEC.md` were not supplied. Replace it with the official contract before submission.
 
-- `ra_create`: creates a region and first chunk. Null config defaults to 64 KiB and unlimited capacity. Zero chunk size selects 64 KiB; zero max capacity means unlimited. A nonzero maximum must be at least the initial chunk size.
-- `ra_alloc`: zero alignment selects `_Alignof(max_align_t)`; other alignments must be powers of two. Zero-size and invalid requests return NULL. The fast path aligns the absolute cursor and uses subtraction-based bounds checking. Slow path reuses later retained chunks or appends a chunk sized for the request and worst-case padding.
-- `max_capacity` limits total retained chunk payload capacity, not metadata.
-- `ra_reset`: clears all used offsets, selects the first chunk, and invalidates prior markers by incrementing generation. Chunks remain allocated for reuse.
-- `ra_mark`: captures region identity, current chunk, used offset, total used bytes, allocation count and generation. `ra_rewind`: accepts a marker from the same region and generation, restores the saved offset and clears later chunks. Marker values must be obtained from `ra_mark`, not forged, and not used after destroy. Rewind is O(1).
-- Statistics: total retained payload capacity, bytes used through current chunk (including alignment padding), peak observed used bytes, retained chunk count, successful allocation count since create/reset (rewind restores the allocation count captured by its marker).
-- `ra_capabilities` advertises the optional mechanisms implemented by this provisional API. The exact optional capability contract must be reconciled with the official header when it becomes available.
+## Core API (`include/region_alloc.h`)
 
-## Week 2 extensions (provisional)
+- `ra_create(config, out)`: creates a region; zero chunk size selects the implementation default; zero max capacity means unlimited retained payload capacity.
+- `ra_create_ex(config, out)`: extended creation with `RA_CONFIG_PREFAULT`, `RA_CONFIG_HUGEPAGES`, and `RA_CONFIG_HUGEPAGES_REQUIRED`.
+- `ra_alloc(region, size, alignment)`: returns an aligned pointer or `NULL`; size zero is rejected; alignment zero selects `max_align_t`; explicit alignment must be a power of two.
+- `ra_reset`: clears logical usage and invalidates old marks, retaining chunks for reuse.
+- `ra_mark`: snapshots owner, current chunk, used offset, usage counters and generation.
+- `ra_rewind`: restores a mark from the same region and generation; callers must treat marks as opaque and use only values returned by `ra_mark`.
+- `ra_get_stats`: fills current/peak usage, retained capacity, allocation count, chunk count, huge-page count and prefaulted-chunk count.
+- `ra_prefault`: touches every page in currently retained chunks and enables prefaulting on future growth.
+- `ra_capabilities`: reports implemented optional capabilities.
+- `ra_destroy`: unmaps all retained chunks and releases metadata.
 
-- `ra_config_ex_t` embeds the original `ra_config_t` and adds opt-in flags.
-- `RA_CONFIG_PREFAULT` touches one byte per OS page when each chunk is mapped.
-- `RA_CONFIG_HUGEPAGES` attempts Linux 2 MiB `MAP_HUGETLB` mappings and falls
-  back to ordinary anonymous mappings if huge pages are unavailable.
-- `RA_CONFIG_HUGEPAGES_REQUIRED` requires huge-page mapping; creation or chunk
-  growth fails if the OS cannot provide it. It implies `RA_CONFIG_HUGEPAGES`.
-- `ra_create_ex` creates a region using the extended configuration. The
-  original `ra_create` remains source-compatible and requests no optional policy.
-- `ra_prefault` touches all currently retained chunks and enables prefaulting
-  for chunks added later.
-- `ra_get_stats` reports huge-page-backed and prefaulted chunk counts.
-- `ra_capabilities` advertises pre-faulting and huge-page request support. A
-  capability means the implementation supports the mechanism; a best-effort
-  huge-page request may still fall back. Use `RA_CONFIG_HUGEPAGES_REQUIRED`
-  when fallback is not acceptable.
-- Chunks are retained as a per-region pool. Reset and rewind move the logical
-  cursor without releasing chunk mappings; later chunks are lazily reset when
-  the allocation cursor reaches them. This keeps reset and rewind O(1).
+## Optional policy API (`include/region_alloc_ext.h`)
+
+This interface is an explicit local design choice, not a claim about the unavailable official signatures.
+
+- `ra_advanced_create(config, epoch_count, out)`: creates independent hot/cold streams, lazy per-group streams, and an epoch ring. A zero epoch count selects three slots.
+- `ra_alloc_hint(ctx, size, alignment, RA_HINT_HOT|RA_HINT_COLD)`: segregates allocations into separate streams.
+- `ra_alloc_group(ctx, group_id, size, alignment)`: allocates sequentially within a group-specific stream.
+- `ra_epoch_alloc(ctx, size, alignment)`: allocates from the active epoch.
+- `ra_epoch_rotate(ctx)`: advances to the next epoch and resets that slot before reuse.
+- `ra_alloc_reusable(ctx, size, alignment)`: allocates a separately managed block, preferring the most recently freed fitting block.
+- `ra_free_reusable(ctx, ptr)`: returns a live block allocated by the same context to its free list; double free and foreign pointers return an error.
+- `ra_advanced_reset`: resets all region streams and returns the epoch cursor to slot zero; it does not implicitly free active individually allocated blocks.
+- `ra_advanced_destroy`: releases all policy streams and all reusable blocks.
+
+## Capability bits
+
+`RA_CAP_HINTS`, `RA_CAP_GROUPS`, `RA_CAP_EPOCHS`, `RA_CAP_FREE`, `RA_CAP_HUGEPAGES`, and `RA_CAP_PREFAULT` are currently reported. The first four are implemented by the optional policy API. The final two are implemented by the core extended configuration API.
+
+## Semantics and limitations
+
+- The allocator is single-threaded; concurrent access requires external synchronization and is unsupported.
+- The free-list API is separate from the region API. It allocates backing blocks individually and uses metadata; it does not make arbitrary `ra_alloc` pointers individually freeable.
+- Co-location is best-effort adjacency within a group's region stream, not a guarantee that all members fit one cache line.
+- Hot/cold segregation separates streams; it does not infer access frequency.
+- Epoch rotation is constant-time at the logical level and retains slot capacity; it does not reclaim physical mappings on each rotation.
+- Huge pages require Linux hugetlb support and reserved 2 MiB pages; best-effort mode falls back to ordinary pages.
+- Marker values are opaque. Forged/corrupted markers are outside the local contract.

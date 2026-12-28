@@ -1,20 +1,28 @@
 # Arenix — cache-aware region allocator
 
-## Project status (28 December 2026)
+Arenix is a single-threaded C11 allocator project implementing a bump-pointer region allocator and a separate optional-policy layer.
 
-This is a **provisional C11 implementation** based on the supplied Arenix assignment brief. The official `region_alloc.h`, `API_SPEC.md`, and 23-test conformance package from the Project Drive were not supplied. The header and `API_SPEC.md` in this repository were authored locally; compatibility with the ACM harness is therefore **unverified**.
+> **Compatibility warning:** the official `region_alloc.h`, official `API_SPEC.md`, and official 23-test conformance harness from the Project Drive were not present in the supplied files. `include/region_alloc.h`, `include/region_alloc_ext.h`, and `API_SPEC.md` are therefore provisional local interfaces derived from the assignment brief. Do not claim official conformance until the official files are obtained and this implementation is reconciled with them.
 
-## Implemented
+## Implemented features
 
+### Core allocator
 - C11 static library target named `region_alloc`.
-- Aligned bump-pointer allocation fast path, chunk growth and maximum retained-capacity limit.
-- Region reset, opaque marks, rewind, statistics and retained chunk reuse.
-- Optional pre-faulting at creation/growth and via `ra_prefault`.
-- Best-effort Linux 2 MiB hugetlb mappings, with optional required mode and ordinary-page fallback.
-- Local correctness tests, GCC/Clang build support, ASan/UBSan option.
-- Microbenchmarks for fixed-size and mixed allocation, burst/rewind, and linked-list traversal, with CSV output and a plot.
+- Aligned bump-pointer allocation fast path; no locks or system calls on a successful allocation in the current chunk.
+- Chunk growth with a maximum retained-capacity limit.
+- O(1) logical reset and marker rewind; chunks are retained and lazily reset for reuse.
+- Statistics for retained capacity, current/peak used bytes, allocations, chunks, huge-page chunks and prefaulted chunks.
+- Anonymous `mmap` payloads and `munmap` destruction.
 
-Only `RA_CAP_PREFAULT` and `RA_CAP_HUGEPAGES` are advertised. Hot/cold hints, co-location groups, epoch rotation and individual free-list reuse are **not implemented** because the official API signatures and detailed contracts were unavailable. Do not infer support for them from the assignment feature descriptions alone.
+### Optional policies
+- **Hot/cold segregation:** `ra_alloc_hint` routes hot and cold objects into independent region streams.
+- **Co-location groups:** `ra_alloc_group` gives each group its own sequential region stream, keeping allocations within a group adjacent until chunk growth.
+- **Epoch rotation:** `ra_epoch_alloc` allocates from the current region in a ring; `ra_epoch_rotate` advances to and resets the next slot.
+- **Free-list reuse:** `ra_alloc_reusable` and `ra_free_reusable` implement a LIFO free list with size/alignment checks. This opt-in path uses per-block metadata and is not the bump allocator's fast path.
+- **Pre-faulting:** optional at creation/growth or explicitly via `ra_prefault`.
+- **Huge pages:** best-effort Linux 2 MiB hugetlb mappings with normal-page fallback; required mode is available through extended config.
+
+The optional-policy signatures are local provisional APIs in `region_alloc_ext.h`; they must be mapped to the official signatures when the Project Drive header becomes available.
 
 ## Build and test
 
@@ -28,24 +36,30 @@ cmake --build build-asan --parallel
 ctest --test-dir build-asan --output-on-failure
 ```
 
-The sanitizer option respects compiler flags and is intended for GCC or Clang on Linux x86-64.
+The project is intended for Linux x86-64 and supports GCC and Clang. `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS` are not overwritten. The sanitizer option adds ASan/UBSan flags for GCC/Clang.
 
-## Benchmark
+## Benchmarks
 
 ```sh
 ./build/arenix_bench 100000 > benchmark-results.csv
 ```
 
-The benchmark reports mean, p50, p99 and p99.9 latency samples for allocator calls, a burst/rewind workload, and linked-list traversal. The included `benchmark-results.csv` and `benchmark-mean-latency.png` are a single run in a shared container, not controlled hardware measurements and not a claim of superiority. Re-run on the target machine, repeat runs, record compiler/CPU/kernel, and compare against the assignment's full baseline set before drawing conclusions.
+The harness reports mean, p50, p99, p99.9 and max for fixed-size and mixed allocations, burst/rewind, linked-list traversal, hot/cold hints, four co-location groups, epoch allocation/rotation and LIFO free-list reuse. It includes libc `malloc` comparisons for the basic allocation and linked traversal workloads. See `benchmark-results.csv` and the PNG plots.
 
-## Known limitations / submission blockers
+Results currently included are a single shared-container smoke run. Clock reads, scheduler noise, CPU frequency scaling and host contention affect the measurements. They are not evidence of a universal speedup. The assignment's official benchmark suite, jemalloc, mimalloc, `std::pmr`, reference allocator, perf counters and hardware fault/TLB measurements were not supplied; these comparisons remain outstanding.
 
-1. The provisional interface must be reconciled with the official header and `API_SPEC.md`; the official 23-test harness has not been run.
-2. Hot/cold hints, co-location groups, epochs and free-list reuse are not implemented.
-3. Actual huge-page allocation was not demonstrated on this host; best-effort fallback was tested.
-4. Benchmarks are preliminary and do not include hardware counters or the full official workload/baseline matrix.
-5. A video demonstration has not been recorded.
-6. The assignment requires a complete, unedited export of every AI conversation and disclosure of code-completion tools. `ai_logs/README.md` is only a reminder/disclosure stub; attach the required exports before submission.
-7. The assignment requires meaningful Git commits throughout the work. This working directory does not contain the required authentic development history. Do not fabricate historical commits; initialize/use Git for subsequent work and disclose the limitation.
+## Submission checklist (excluding requested video)
 
-See `API_SPEC.md`, `DESIGN.md`, and `WEEK4_REPORT.md` for detailed semantics and evidence.
+- [x] CMake static library and local source/tests.
+- [x] Local standard, sanitizer and GCC/Clang builds.
+- [x] Optional feature implementations and local tests.
+- [x] Workload benchmark CSV and plots.
+- [x] Design document and AI disclosure.
+- [ ] Replace provisional interfaces with the official Project Drive header/specification.
+- [ ] Run the official 23-test suite in standard and sanitizer modes.
+- [ ] Repeat benchmarks on target hardware and include required baselines/counters.
+- [ ] Attach complete, unedited AI chat exports and declare any code-completion tools.
+- [ ] Establish the authentic GitHub repository and preserve the real commit history.
+- [ ] Record video (intentionally excluded at the user's request).
+
+See `DESIGN.md`, `API_SPEC.md`, `WEEK2_REPORT.md`, and `WEEK4_REPORT.md` for details and evidence.

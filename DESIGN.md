@@ -1,56 +1,134 @@
-# Arenix — design and implementation notes
+# Arenix — design and implementation report
 
+**Project:** A Cache-Aware Region Allocator  
+**Implementation:** C11, Linux x86-64  
 **Date:** 28 December 2026  
-**Status:** Provisional implementation derived from the supplied assignment brief. The official `region_alloc.h`, `API_SPEC.md`, and conformance harness were not supplied; this document does not claim official API conformance.
+**Status:** Provisional implementation; official API compatibility is unverified.
 
-## 1. Goals and scope
+> The official Project Drive `region_alloc.h`, `API_SPEC.md`, and conformance package were not available in the supplied materials. The local core and extension headers are provisional. This report describes the code that is actually present; it does not claim that the official 23 tests pass.
 
-Arenix is a single-threaded C11 region allocator. The intended workload has bulk lifetimes (request, frame, batch or message) and benefits from cheap allocation and bulk reclamation. The implementation focuses on an aligned bump-pointer path, bounded growth, constant-time logical reset/rewind, page pre-faulting, best-effort explicit huge pages, and retained chunk reuse.
+## 1. Problem and design goals
 
-## 2. Memory layout
+General-purpose allocators must support many object sizes, arbitrary free order, concurrency and heap fragmentation. A region allocator narrows the problem: objects are allocated during a bounded phase and reclaimed together. The common allocation path can therefore be reduced to alignment, a capacity check and a cursor update. The main goals are:
 
-A region descriptor owns a singly linked list of chunk descriptors. A chunk descriptor stores the base address, logical payload capacity, mapping length, used offset, huge-page and pre-fault status, and next pointer. Payloads are anonymous `mmap` mappings; chunk and region metadata are allocated separately with `calloc`. The region stores the first and current chunk, default chunk size, maximum retained payload capacity, total capacity, current/peak used-byte counters, allocation count, marker generation and memory-policy flags.
+1. Keep successful allocations in a warm chunk free of system calls, locks and atomics.
+2. Move mapping and optional page touching into creation/growth or explicit warm-up.
+3. Reuse retained chunks across bursts rather than repeatedly map and unmap them.
+4. Offer separate placement policies for different lifetime/access patterns.
+5. Measure latency distributions and data-structure traversal, not only a mean allocation time.
 
-Using separate mappings makes payload release explicit with `munmap`, allows a best-effort `MAP_HUGETLB` attempt, and makes page touching possible before application allocations. Metadata allocation and chunk mapping happen only on create/growth paths, not on a successful bump allocation.
+The implementation is deliberately single-threaded. It is not a replacement for `malloc` when objects have unrelated lifetimes or require independent destruction.
 
-## 3. Allocation fast and slow paths
+## 2. Core memory layout
 
-`ra_alloc` rejects null regions, zero sizes and non-power-of-two explicit alignments. Alignment zero selects `_Alignof(max_align_t)`. It computes an aligned absolute cursor, checks integer overflow, and checks remaining capacity using subtraction (`size <= capacity - offset`) to avoid end-pointer overflow. On success it advances the chunk offset and statistics and returns the aligned pointer. This path performs no locks, atomics or system calls.
+A region descriptor stores:
 
-If the current chunk cannot fit, the slow path searches later retained chunks. A candidate's used offset is reset before testing it. If no retained chunk fits, the allocator appends a mapping with capacity at least the configured chunk size and large enough for the request plus worst-case alignment padding. The configured maximum applies to total retained payload capacity. Mapping or capacity failure returns `NULL`.
+- first and current chunk pointers;
+- default chunk size and maximum retained payload capacity;
+- total retained capacity, current logical used bytes, peak used bytes and allocation count;
+- marker generation and page-policy flags.
 
-## 4. Reset, marks and rewind
+Each chunk descriptor stores:
 
-Reset sets the first chunk's used offset to zero, selects it as current, clears logical usage/allocation counters and advances the generation. Later chunks are reset lazily when visited by a subsequent allocation. Rewind validates the marker's region identity and generation, restores its saved chunk offset and counters, and selects the marked chunk. Later chunks are also reset lazily. Thus reset and rewind do constant logical work and retain all mappings for reuse.
+- payload base address and logical capacity;
+- actual mapping length (page-rounded independently of logical capacity);
+- current bump offset;
+- huge-page and prefault state;
+- pointer to the next retained chunk.
 
-Markers are opaque values and must be obtained from `ra_mark`; the provisional implementation assumes callers do not forge or corrupt marker fields. A marker cannot be reused after reset or destroy. The official marker validity rules must be checked against the missing API specification.
+Payload bytes are anonymous `mmap` mappings. Metadata is allocated separately with `calloc`. Keeping metadata outside payload avoids consuming user allocation space for chunk headers and makes `munmap` straightforward. The first chunk is mapped during creation. Additional chunks are mapped only on the growth slow path. The default chunk size is 64 KiB in this provisional implementation.
+
+The configured capacity limit applies to the sum of retained payload capacities. Reset and rewind do not release chunks, so the retained capacity remains at its high-water mark until destruction. This is intentional for recurring request/batch workloads, but it can retain more memory than the current live set.
+
+## 3. Allocation fast path and slow path
+
+For a nonzero request, `ra_alloc` normalizes alignment zero to `_Alignof(max_align_t)` and rejects non-power-of-two explicit alignments. It computes the aligned absolute cursor, converts it to an offset from the chunk base, and checks the request with subtraction (`size <= capacity - offset`) so the capacity test does not overflow an end-pointer expression.
+
+On success it updates the chunk offset and region statistics and returns the aligned address. The successful path uses ordinary integer arithmetic and a few loads/stores. It does not acquire a lock, call the kernel, or allocate metadata.
+
+If the current chunk cannot fit, the slow path scans later retained chunks. Each candidate is logically reset before use. If no retained chunk fits, the allocator requests a new mapping whose capacity is at least the configured chunk size and large enough for the request plus worst-case alignment padding. The capacity limit is checked before mapping. Mapping or capacity failure returns `NULL` without advancing the allocation cursor.
+
+This design optimizes the common warm path, not the growth path. The linked-list search is proportional to the number of retained chunks when a burst moves beyond the current chunk. That cost is acceptable for the expected small chunk counts but should be profiled for very fragmented growth histories.
+
+## 4. Reset, marks, rewind and pooling
+
+`ra_reset` resets the first chunk, points the current cursor back to it, clears logical used/allocation counters and increments a generation. Later chunks are left untouched until the next allocation reaches them; they are reset lazily. This makes reset constant-time with respect to chunk count.
+
+`ra_mark` records the owning region, current chunk, used offset, logical usage counters and generation. `ra_rewind` verifies the owner and generation, restores the marked chunk and counters, and makes later chunks available for lazy reuse. A reset invalidates older markers by changing the generation. Marker values are opaque and must be produced by `ra_mark`; forged marker contents are outside this provisional contract.
+
+The retained chunk list acts as a region-local chunk pool. It avoids repeated `mmap`/`munmap` operations when a workload repeatedly allocates a burst, rewinds or resets, and allocates a similar burst again. The cost is retained memory until `ra_destroy`.
 
 ## 5. Pre-faulting and huge pages
 
-`RA_CONFIG_PREFAULT` touches one byte per OS page (plus the final byte) when a chunk is created. `ra_prefault` applies the same operation to all retained chunks and enables it for future growth. This shifts first-write page faults into warm-up, at the cost of touching and dirtying pages earlier.
+Pre-faulting writes one byte per operating-system page, plus the final byte of the mapping. It is available as a creation flag and as `ra_prefault`, which touches all existing chunks and enables touching on future growth. This moves first-write page faults into warm-up. It can also increase startup time and resident memory, so it is opt-in.
 
-On Linux with `MAP_HUGETLB`, best-effort huge-page mode attempts explicit 2 MiB hugetlb mappings for chunk capacities that are multiples of 2 MiB. If the host cannot supply them, normal anonymous mappings are used. Required mode fails instead of falling back. This is not a claim that Transparent Huge Pages are enabled. The test host reported no configured hugetlb pages, so only the fallback path was exercised in this environment.
+Huge-page mode attempts explicit Linux hugetlb mappings using 2 MiB pages when the chunk capacity is a multiple of 2 MiB. Best-effort mode falls back to normal anonymous pages when hugetlb allocation is unavailable. Required mode fails instead of falling back. This is distinct from Transparent Huge Pages. The host used for the current smoke tests had no configured hugetlb pool, so actual huge-page acquisition was not demonstrated; only the fallback behavior was exercised.
 
-## 6. Chunk pool
+## 6. Optional placement and lifetime policies
 
-The retained linked list is a per-region pool. Reset/rewind do not unmap chunks; future allocations reuse them before requesting more mappings. This removes repeated mapping/unmapping for recurring burst workloads. The trade-off is retained peak capacity until `ra_destroy`; no trim API is currently provided.
+The brief describes four additional capabilities. Their exact official signatures were unavailable, so this project implements them in a separate provisional header, `region_alloc_ext.h`, rather than pretending to know the official ABI.
 
-## 7. Testing and benchmark methodology
+### 6.1 Hot/cold segregation
 
-Local tests cover lifecycle, alignment, growth and capacity, marks/rewind, reset reuse, pre-faulting on create and growth, explicit pre-faulting, best-effort huge-page fallback, and invalid inputs. GCC Release, GCC ASan/UBSan, and Clang Release builds were run locally; each passed the project's local CTest target (10 test groups inside the test executable). These are not the assignment's official 23 conformance tests.
+`ra_alloc_hint` directs hot and cold objects to independent region streams. This prevents cold allocations from consuming the same sequential stream as hot objects and gives callers control over placement. The allocator does not classify objects automatically; the caller supplies the hint. The policy is useful only when the caller's classification is meaningful.
 
-The benchmark executable reports per-operation mean, p50, p99 and p99.9 latency samples for fixed 16/64/256-byte allocations, mixed sizes/alignments, and burst-of-64 plus rewind. It also measures repeated linked-list traversals after constructing lists using Arenix or libc `malloc`. The committed CSV and plot are one run in a shared Linux container. Per-call clock reads add measurement overhead; scheduler noise, CPU frequency, allocator warm-up, and the shared host affect results. The results are smoke evidence only, not a controlled performance comparison. Hardware counters, jemalloc, mimalloc, `std::pmr`, reference allocator and the official benchmark framework were not available.
+### 6.2 Co-location groups
 
-## 8. Capability status
+`ra_alloc_group` maintains a separate region stream for each group identifier. Objects allocated with the same identifier are placed sequentially in that group's stream. This makes within-group adjacency likely and avoids interleaving allocations from unrelated groups. It cannot guarantee that an entire group fits in one cache line or physical page; group streams can grow across chunks.
 
-Only pre-faulting and huge-page request support are advertised. The following optional features from the brief are not implemented: hot/cold segregation (`RA_CAP_HINTS`), co-location groups (`RA_CAP_GROUPS`), epoch rotation (`RA_CAP_EPOCHS`) and individual free-list reuse (`RA_CAP_FREE`). Their API signatures and precise contracts were not in the supplied brief, so inventing interfaces would risk incompatibility with the official harness.
+### 6.3 Epoch rotation
 
-## 9. Limitations and next validation steps
+The advanced context owns a ring of region slots. `ra_epoch_alloc` uses the current slot. `ra_epoch_rotate` advances to the next slot and resets it before reuse. The logical rotation operation is constant-time, and old mappings remain available for future cycles. This suits streaming pipelines with a bounded number of in-flight batches. The caller must not retain pointers into a slot after that slot is rotated back into service.
 
-- Replace/reconcile the provisional header and API spec with the official Project Drive files and run the official 23-test suite in standard and sanitizer modes.
-- Implement and test further optional features only against their official API contracts.
-- Repeat benchmarks on target hardware, include full baselines and hardware counters, and investigate tail-latency outliers.
-- Validate actual huge-page acquisition on a host with reserved hugetlb pages.
-- Record the requested short demonstration video and include it in the submission.
-- Preserve authentic incremental Git history. This working directory has no original Git history; historical commits must not be fabricated.
-- Export complete, unedited AI conversation histories and declare all code-completion tools. The included AI disclosure is not a substitute for those required exports.
+### 6.4 LIFO free-list reuse
+
+The optional free-list interface is intentionally separate from region allocation. Each reusable block has side metadata describing its raw allocation, aligned user pointer, size and alignment. Freeing pushes it onto a singly linked stack. Allocation scans from the stack top and takes the first block that satisfies the requested size and alignment, implementing most-recently-freed-first preference among fitting blocks. If no block fits, it allocates a new backing block.
+
+This policy is not the bump-pointer fast path: it uses metadata and may scan the free list. It supports individual free/reuse only for pointers returned by `ra_alloc_reusable`; arbitrary pointers returned by `ra_alloc` cannot be individually freed. Double frees and foreign pointers are rejected. The advanced context releases both active and cached blocks at destruction.
+
+## 7. Tests and correctness evidence
+
+The local test executable covers 11 groups: lifecycle, alignment, growth and capacity limits, marks/rewind, reset reuse, prefaulting at creation and growth, explicit prefaulting, huge-page best-effort fallback, retained chunk reuse, optional policy behavior and invalid inputs. The optional policy tests verify hot/cold stream separation, repeated group allocation, epoch slot rotation, and LIFO reuse of a recently freed fitting block.
+
+The following local configurations passed on the current Linux x86-64 container:
+
+- GCC Release build and CTest;
+- GCC AddressSanitizer + UndefinedBehaviorSanitizer build and CTest;
+- Clang Release build and CTest.
+
+These results apply to the local tests only. They do not substitute for the official 23-test conformance suite, which was not supplied. In particular, official marker validation, exact stats semantics, ABI details and optional-feature contracts still need to be checked against the official API document.
+
+## 8. Benchmark methodology and results
+
+`benchmarks/alloc_bench.c` measures per-operation latency using `CLOCK_MONOTONIC`. It reports mean, p50, p99, p99.9 and max for:
+
+- fixed 16-, 64- and 256-byte allocations;
+- mixed sizes and alignments;
+- bursts of 64 allocations followed by rewind;
+- linked-list traversal after building the list with Arenix or libc `malloc`;
+- hot/cold hint allocation;
+- allocation distributed over four co-location groups;
+- epoch allocation with periodic rotation;
+- reusable allocation/free cycles.
+
+The included CSV is a 10,000-sample smoke run for the allocation and optional-policy workloads (the traversal and burst tests use their own sample counts). The included PNG files plot the measured means. The values are not controlled performance claims: every operation includes clock-read overhead, and scheduler activity, frequency scaling, page state and container contention affect the results. The allocator and libc comparison is only included for basic allocations and linked traversal; it is not a comparison against jemalloc, mimalloc, `std::pmr` or the assignment reference allocator.
+
+The benchmark does not yet gather hardware cache/TLB counters, minor/major fault counts, system-call counts or memory-overhead ratios. Those should be measured on the target host with the official benchmarking framework. In particular, an allocation microbenchmark does not establish that the resulting data structures have better application-level locality; linked traversal is included as a first workload-level check, but tree/hash-map and order-book workloads remain to be added.
+
+## 9. Limitations and next steps
+
+1. Obtain the official `region_alloc.h`, `API_SPEC.md` and conformance package. Reconcile signatures and semantics before submission.
+2. Run the official 23 tests in both standard and sanitizer configurations.
+3. Re-run benchmark workloads on target hardware, add tree/hash-map and order-book workloads, and collect hardware counters, page faults, system calls and memory overhead.
+4. Verify actual hugetlb allocation on a host with a configured 2 MiB hugetlb pool.
+5. Export complete, unedited AI conversation histories and declare any inline code-completion tools. The disclosure file is not a substitute for these exports.
+6. Preserve a genuine incremental Git history. The prior working artifact had no `.git` directory; the current repository can only record new commits from the point it is initialized. Historical commits must not be fabricated.
+7. Record the demonstration video separately; it is intentionally excluded from this package at the user's request.
+
+## References
+
+- Berger, Zorn and McKinley, “Reconsidering Custom Memory Allocation,” OOPSLA 2002.
+- Berger, Zorn and McKinley, “Composing High-Performance Memory Allocators,” PLDI 2001.
+- Tofte and Talpin, “Region-Based Memory Management,” Information and Computation, 1997.
+- Leijen, Zorn and de Moura, “Mimalloc: Free List Sharding in Action,” APLAS 2019.
+- Drepper, “What Every Programmer Should Know About Memory,” 2007.

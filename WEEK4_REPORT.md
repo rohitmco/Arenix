@@ -1,32 +1,30 @@
-# Arenix Week 3–4 progress report (28 December 2026)
+# Arenix Week 3–4 completion report — 28 December 2026
 
-## Work completed in this pass
+## Implemented in this pass
 
-- Expanded the benchmark from a single allocation loop to fixed-size (16/64/256 B), mixed-size/alignment, burst-and-rewind, and linked-list traversal workloads.
-- Added CSV output with mean, p50, p99 and p99.9 latency samples.
-- Added a plot of mean fixed/mixed allocation latency.
-- Rewrote the README and design notes to describe actual behavior and clearly separate implemented features from missing ones.
-- Re-ran local GCC Release, GCC ASan/UBSan, and Clang Release builds and tests.
+- Added a separate optional policy API (`include/region_alloc_ext.h`).
+- Hot/cold placement uses independent region streams (`RA_CAP_HINTS`).
+- Co-location groups use one sequential region stream per group (`RA_CAP_GROUPS`).
+- Epoch rotation uses a ring of retained regions and resets the next slot on rotation (`RA_CAP_EPOCHS`).
+- LIFO free-list reuse uses side metadata, size/alignment fit checks and foreign/double-free rejection (`RA_CAP_FREE`).
+- Extended the benchmark with hot/cold, four-group, epoch-rotation and free-list workloads.
+- Added a full local API description, revised design report, benchmark CSV and two plots.
 
 ## Local verification
 
-- GCC Release: build and CTest passed.
-- GCC ASan/UBSan: build and CTest passed.
-- Clang Release: build and CTest passed.
-- Local test executable: 10 test groups.
-- Benchmark smoke run: `./build/arenix_bench 10000`; raw output is in `benchmark-results.csv` and the plot is `benchmark-mean-latency.png`.
+- GCC Release build and CTest: passed.
+- GCC ASan + UBSan build and CTest: passed.
+- Clang Release build and CTest: passed.
+- Local test executable: 11 groups, including the optional policy tests.
+- Benchmark smoke run: `./build/arenix_bench 10000`; raw results in `benchmark-results.csv`.
 
-## Interpretation
+## Evidence limits
 
-The benchmark uses a shared container and takes a clock reading around each operation. It is not a controlled evaluation and should not be used to claim Arenix is faster. Repeated runs on the target machine and the full baseline/hardware-counter matrix are still needed.
-
-## Not completed / submission blockers
-
-- Official API compatibility and official 23-test conformance remain unverified because the Project Drive header, API specification and harness were not supplied.
-- Hot/cold hints, co-location groups, epoch rotation and individual free-list reuse are not implemented. Only pre-faulting and huge-page request support are advertised.
-- Actual huge-page acquisition was not possible to demonstrate on this host; only normal-page fallback was tested.
-- No video was recorded.
-- The authentic incremental Git history is absent. Do not manufacture backdated commits.
-- Complete unedited AI conversation exports and code-completion disclosure still need to be attached as required by the assignment.
-
-This report intentionally does not label the project submission-ready. The assignment's final deadline is 20 January 2027, so these remaining items should be resolved before submission.
+- The official header, API specification and 23-test harness were not present in the supplied Library files. Local interfaces are provisional; official ABI compatibility and official conformance are unverified.
+- The optional API signatures were designed locally from the feature descriptions. They must be mapped to official signatures if those are different.
+- The benchmark is a single shared-container run. It reports latency distributions including max but does not gather hardware cache/TLB counters, faults, system calls or memory overhead. It is not a controlled performance claim.
+- Only libc `malloc` is included as a basic baseline. jemalloc, mimalloc, `std::pmr`, the reference allocator and official workload suite remain outstanding.
+- Actual 2 MiB hugetlb allocation could not be tested on the host because no huge pages were reserved; fallback was tested.
+- No video is included, per user request.
+- The previous artifact had no authentic Git history. The current work must not fabricate historical commits. New commits can only document work from the point Git is initialized.
+- Complete, unedited AI chat exports are not included; the student must export and attach them before submission.
