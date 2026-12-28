@@ -52,9 +52,9 @@ This design optimizes the common warm path, not the growth path. The linked-list
 
 ## 4. Reset, marks, rewind and pooling
 
-`ra_reset` resets the first chunk, points the current cursor back to it, clears logical used/allocation counters and increments a generation. Later chunks are left untouched until the next allocation reaches them; they are reset lazily. This makes reset constant-time with respect to chunk count.
+`ra_reset` resets the first chunk, points the current cursor back to it, clears logical used/allocation counters and active mark ancestry, and increments a generation. Later chunks are left untouched until the next allocation reaches them; they are reset lazily. This makes reset constant-time with respect to chunk count.
 
-`ra_mark` records the owning region, current chunk, used offset, logical usage counters and generation. `ra_rewind` verifies the owner and generation, restores the marked chunk and counters, and makes later chunks available for lazy reuse. A reset invalidates older markers by changing the generation. Marker values are opaque and must be produced by `ra_mark`; forged marker contents are outside this provisional contract.
+`ra_mark` records the owning region, current chunk, used offset, logical usage counters, generation and an opaque token linked to the current mark ancestry. Mark history is retained until region destruction. `ra_rewind` verifies that the token belongs to the region and is an ancestor of the active mark, then restores its snapshot and makes later chunks available for lazy reuse. Rewinding to an ancestor drops all descendant marks, even if later allocations grow beyond their old usage values. A reset invalidates all older markers by changing the generation and clearing the active ancestry. Creating a mark allocates a small metadata node; if that allocation fails, the returned marker is invalid.
 
 The retained chunk list acts as a region-local chunk pool. It avoids repeated `mmap`/`munmap` operations when a workload repeatedly allocates a burst, rewinds or resets, and allocates a similar burst again. The cost is retained memory until `ra_destroy`.
 
@@ -90,7 +90,7 @@ This policy is not the bump-pointer fast path: it uses metadata and may scan the
 
 The local test executable covers 11 groups: lifecycle, alignment, growth and capacity limits, marks/rewind, reset reuse, prefaulting at creation and growth, explicit prefaulting, huge-page best-effort fallback, retained chunk reuse, optional policy behavior and invalid inputs. The optional policy tests verify hot/cold stream separation, repeated group allocation, epoch slot rotation, and LIFO reuse of a recently freed fitting block.
 
-The following local configurations passed on the current Linux x86-64 container:
+The local test executable currently contains 15 groups. The stale-mark regression now performs additional allocations after rewinding to the earlier mark before attempting the discarded mark. A conditional required-huge-page growth regression requests an object larger than the default chunk and verifies rounded 2 MiB mappings when the host has a reserved hugetlb pool. The following local configurations were previously reported as passing on the current Linux x86-64 container; this update has not yet been run in those configurations:
 
 - GCC Release build and CTest;
 - GCC AddressSanitizer + UndefinedBehaviorSanitizer build and CTest;
