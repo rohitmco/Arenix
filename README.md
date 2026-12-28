@@ -10,7 +10,7 @@ Arenix is a single-threaded C11 allocator project implementing a bump-pointer re
 - C11 static library target named `region_alloc`.
 - Aligned bump-pointer allocation fast path; no locks or system calls on a successful allocation in the current chunk.
 - Chunk growth with a maximum retained-capacity limit.
-- O(1) logical reset; marker rewind validates the active mark ancestry and invalidates discarded branches; chunks are retained and lazily reset for reuse.
+- O(1) logical reset; marker rewind validates an active-stack index and unique ID in O(1), invalidating discarded branches; mark-stack capacity is reused across reset/rewind cycles; chunks are retained and lazily reset for reuse.
 - Statistics for retained capacity, current/peak used bytes, allocations, chunks, huge-page chunks and prefaulted chunks.
 - Anonymous `mmap` payloads and `munmap` destruction.
 
@@ -50,7 +50,7 @@ Results currently included are a single shared-container smoke run. Clock reads,
 
 ## Submission checklist (excluding requested video)
 
-The local suite currently contains 15 test groups. The regression suite includes stale-mark branch invalidation and a conditional required-huge-page large-growth test; the latter runs its success assertions only on hosts with a reserved 2 MiB hugetlb pool.
+The local suite currently contains 16 test groups, including a 200,000-iteration mark-stack reuse regression. The regression suite includes stale-mark branch invalidation and a conditional required-huge-page large-growth test; the latter runs its success assertions only on hosts with a reserved 2 MiB hugetlb pool.
 
 - [x] CMake static library and local source/tests.
 - [x] Local standard, sanitizer and GCC/Clang builds.
