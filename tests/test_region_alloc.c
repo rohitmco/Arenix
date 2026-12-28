@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "CHECK failed: %s (%s:%d)\n", #x, __FILE__, __LINE__); abort(); } } while (0)
-static void lifecycle(void){ra_region_t*r=NULL;CHECK(ra_create(NULL,&r)==0&&r);ra_destroy(r);ra_destroy(NULL);}
+static void lifecycle(void){ra_region_t*r=NULL;CHECK(ra_create(NULL,&r)==0&&r);ra_destroy(r);ra_destroy(NULL);for(int i=0;i<128;i++){r=NULL;CHECK(ra_create(NULL,&r)==0&&r);CHECK(ra_alloc(r,32,16));ra_destroy(r);}}
 static void alignment(void){ra_region_t*r=NULL;ra_config_t c={256,4096};CHECK(!ra_create(&c,&r));for(size_t a=1;a<=256;a*=2){unsigned char*p=ra_alloc(r,13,a);CHECK(p&&((uintptr_t)p&(a-1))==0);memset(p,0xA5,13);for(size_t i=0;i<13;i++)CHECK(p[i]==0xA5);}CHECK(!ra_alloc(r,1,3));CHECK(!ra_alloc(r,0,8));ra_destroy(r);}
 static void growth_limit(void){ra_region_t*r=NULL;ra_config_t c={64,192};ra_stats_t s;CHECK(!ra_create(&c,&r));CHECK(ra_alloc(r,57,8));CHECK(ra_alloc(r,57,8));CHECK(ra_alloc(r,57,8));CHECK(!ra_alloc(r,1,8));CHECK(!ra_get_stats(r,&s));CHECK(s.chunk_count==3&&s.total_capacity==192);ra_destroy(r);}
 static void marks(void){ra_region_t*r=NULL;ra_config_t c={64,512};ra_mark_t m;ra_stats_t s;CHECK(!ra_create(&c,&r));CHECK(ra_alloc(r,24,8));m=ra_mark(r);CHECK(ra_alloc(r,120,16));CHECK(!ra_rewind(r,m));CHECK(!ra_get_stats(r,&s));CHECK(s.used_bytes>=24&&s.used_bytes<64);CHECK(ra_alloc(r,120,16));CHECK(!ra_get_stats(r,&s)&&s.used_bytes>=144);ra_reset(r);CHECK(ra_rewind(r,m)==-1);ra_destroy(r);}
@@ -65,7 +65,7 @@ static void optional_features(void){
     f1=ra_alloc_reusable(x,48,16);f2=ra_alloc_reusable(x,96,16);CHECK(f1&&f2);
     CHECK(ra_free_reusable(x,f1)==0);CHECK(ra_free_reusable(x,f2)==0);
     CHECK(ra_alloc_reusable(x,64,16)==f2); /* most recently freed first */
-    CHECK(ra_free_reusable(x,f2)==0);CHECK(ra_free_reusable(x,f2)==-1);
+    CHECK(ra_free_reusable(x,f2)==0);CHECK(ra_free_reusable(x,f2)==-1);{int foreign=0;CHECK(ra_free_reusable(x,&foreign)==-1);}
     ra_advanced_reset(x);ra_advanced_destroy(x);
 }
 
