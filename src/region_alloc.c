@@ -27,6 +27,16 @@ typedef struct ra_chunk {
     struct ra_chunk *next;
 } ra_chunk_t;
 
+typedef struct ra_mark_node {
+    ra_chunk_t *chunk;
+    size_t used;
+    size_t total_used;
+    size_t allocation_count;
+    uint64_t generation;
+    struct ra_mark_node *parent;
+    struct ra_mark_node *next;
+} ra_mark_node_t;
+
 struct ra_region {
     ra_chunk_t *first;
     ra_chunk_t *current;
@@ -38,6 +48,8 @@ struct ra_region {
     size_t allocations;
     uint64_t generation;
     uint32_t flags;
+    ra_mark_node_t *mark_nodes;
+    ra_mark_node_t *active_mark;
 };
 
 static int is_power_of_two(size_t value) {
@@ -84,18 +96,21 @@ static int map_payload(size_t capacity, uint32_t flags,
     if (round_up_size(capacity, system_page_size(), &mapping_size) != 0) return -1;
 
 #if defined(__linux__) && defined(MAP_HUGETLB)
-    if (want_huge && capacity % RA_HUGE_PAGE_SIZE == 0u) {
+    if (want_huge) {
+        size_t huge_mapping_size;
         int huge_flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB;
+        if (round_up_size(capacity, RA_HUGE_PAGE_SIZE, &huge_mapping_size) != 0)
+            return -1;
 #ifdef MAP_HUGE_2MB
         huge_flags |= MAP_HUGE_2MB;
 #elif defined(MAP_HUGE_SHIFT)
         huge_flags |= (21 << MAP_HUGE_SHIFT);
 #endif
-        mapping = mmap(NULL, capacity, PROT_READ | PROT_WRITE,
+        mapping = mmap(NULL, huge_mapping_size, PROT_READ | PROT_WRITE,
                        huge_flags, -1, 0);
         if (mapping != MAP_FAILED) {
             *out_memory = (unsigned char *)mapping;
-            *out_mapping_size = capacity;
+            *out_mapping_size = huge_mapping_size;
             *out_huge = 1;
             return 0;
         }
@@ -241,6 +256,11 @@ void ra_destroy(ra_region_t *region) {
         free(chunk);
         chunk = next;
     }
+    while (region->mark_nodes != NULL) {
+        ra_mark_node_t *next = region->mark_nodes->next;
+        free(region->mark_nodes);
+        region->mark_nodes = next;
+    }
     free(region);
 }
 
@@ -296,36 +316,62 @@ void ra_reset(ra_region_t *region) {
     region->current = region->first;
     region->used_bytes = 0u;
     region->allocations = 0u;
+    region->active_mark = NULL;
     region->generation++;
     if (region->generation == 0u) region->generation = 1u;
 }
 
-ra_mark_t ra_mark(const ra_region_t *region) {
-    ra_mark_t marker = { NULL, NULL, 0u, 0u, 0u, 0u };
-    if (region != NULL) {
-        marker.owner = region;
-        marker.chunk = region->current;
-        marker.used = region->current->used;
-        marker.total_used = region->used_bytes;
-        marker.allocation_count = region->allocations;
-        marker.generation = region->generation;
-    }
+ra_mark_t ra_mark(ra_region_t *region) {
+    ra_mark_t marker = { NULL, NULL, 0u, 0u, 0u, 0u, NULL };
+    ra_mark_node_t *node;
+    if (region == NULL) return marker;
+
+    /* Keep immutable mark history so a rewind can invalidate discarded branches. */
+    node = (ra_mark_node_t *)calloc(1u, sizeof(*node));
+    if (node == NULL) return marker;
+    node->chunk = region->current;
+    node->used = region->current->used;
+    node->total_used = region->used_bytes;
+    node->allocation_count = region->allocations;
+    node->generation = region->generation;
+    node->parent = region->active_mark;
+    node->next = region->mark_nodes;
+    region->mark_nodes = node;
+    region->active_mark = node;
+
+    marker.owner = region;
+    marker.chunk = region->current;
+    marker.used = region->current->used;
+    marker.total_used = region->used_bytes;
+    marker.allocation_count = region->allocations;
+    marker.generation = region->generation;
+    marker.token = node;
     return marker;
 }
 
 int ra_rewind(ra_region_t *region, ra_mark_t marker) {
-    ra_chunk_t *target;
+    ra_mark_node_t *node;
+    ra_mark_node_t *active;
     if (region == NULL || marker.owner != region ||
-        marker.generation != region->generation || marker.chunk == NULL) return -1;
+        marker.generation != region->generation || marker.token == NULL) return -1;
 
-    /* Markers are opaque values returned by ra_mark; chunk nodes stay alive. */
-    target = (ra_chunk_t *)(uintptr_t)marker.chunk;
-    if (marker.used > target->capacity || marker.total_used > region->used_bytes) return -1;
-    target->used = marker.used;
-    /* Later chunks are lazily reset by ra_alloc; rewind stays O(1). */
-    region->current = target;
-    region->used_bytes = marker.total_used;
-    region->allocations = marker.allocation_count;
+    /* First establish that the opaque token belongs to this region. */
+    for (node = region->mark_nodes; node != NULL && node != marker.token;
+         node = node->next) {}
+    if (node == NULL || node->generation != region->generation) return -1;
+
+    /* Only marks on the current ancestry are valid. Rewinding drops descendants. */
+    for (active = region->active_mark; active != NULL && active != node;
+         active = active->parent) {}
+    if (active == NULL) return -1;
+
+    if (node->chunk == NULL || node->used > node->chunk->capacity ||
+        node->total_used > region->used_bytes) return -1;
+    node->chunk->used = node->used;
+    region->current = node->chunk;
+    region->used_bytes = node->total_used;
+    region->allocations = node->allocation_count;
+    region->active_mark = node;
     peak_update(region);
     return 0;
 }
