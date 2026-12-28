@@ -1,0 +1,20 @@
+# Submission checklist
+
+| Deliverable | State |
+|---|---|
+| C11 static library target `region_alloc` | Implemented locally |
+| Core region allocation, reset, mark/rewind, growth, stats, chunk reuse | Implemented locally |
+| Optional hints, groups, epochs, free-list, huge pages, prefault | Implemented through provisional local interfaces |
+| Local optional-feature tests | 11 test groups pass |
+| GCC Release build | Passed |
+| GCC ASan/UBSan build | Passed |
+| Clang Release build | Passed |
+| Benchmark CSV and plots | Included; single smoke run, not a controlled evaluation |
+| 3–6 page design report | Included |
+| AI disclosure | Included; complete exports still need attaching |
+| Official API and 23-test conformance | Blocked: official header/spec/harness not supplied |
+| Official benchmark framework and baseline matrix | Not run; framework and baseline tools not supplied |
+| GitHub repository URL | Not created/pushed; local Git history is included |
+| Video | Intentionally omitted at user's request |
+
+Before submission, obtain the official `region_alloc.h`, `API_SPEC.md` and conformance package, reconcile both local headers to the official API without changing its contract, run the official tests in normal and sanitizer builds, export complete unedited AI conversation histories, and push this repository to a GitHub repository accessible to the evaluators. Rename the project root to the required enrollment-number directory if the submission portal requires that exact name.
