@@ -319,11 +319,30 @@ void ra_reset(ra_region_t *region) {
 
 ra_mark_t ra_mark(const ra_region_t *const_region) {
     ra_mark_t marker = { NULL, NULL, 0u, 0u, 0u, 0u };
-    ra_region_t *region = (ra_region_t *)(uintptr_t)const_region;
+    ra_region_t *region = (ra_region_t *)(void *)const_region;
     ra_mark_entry_t *entry;
     size_t index;
 
     if (region == NULL || region->next_mark_id == UINT64_MAX) return marker;
+
+    /* Repeated marks at the same top-of-stack position need no new entry. */
+    if (region->mark_count != 0u) {
+        index = region->mark_count - 1u;
+        entry = &region->marks[index];
+        if (entry->chunk == region->current &&
+            entry->used == region->current->used &&
+            entry->total_used == region->used_bytes &&
+            entry->allocation_count == region->allocations) {
+            marker.owner = region;
+            marker.chunk = (const void *)(uintptr_t)(index + 1u);
+            marker.used = entry->used;
+            marker.total_used = entry->total_used;
+            marker.allocation_count = entry->allocation_count;
+            marker.generation = entry->id;
+            return marker;
+        }
+    }
+
     if (region->mark_count == region->mark_capacity) {
         size_t new_capacity = region->mark_capacity == 0u ? 16u : region->mark_capacity * 2u;
         ra_mark_entry_t *new_marks;
