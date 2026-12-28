@@ -1,0 +1,12 @@
+workload,allocator,samples,mean_ns,p50_ns,p99_ns,p999_ns
+fixed16,arenix,10000,24.57,25.00,26.00,40.00
+fixed16,libc_malloc,10000,43.86,31.00,52.00,1570.00
+fixed64,arenix,10000,25.65,24.00,26.00,27.00
+fixed64,libc_malloc,10000,53.21,31.00,1245.00,1737.00
+fixed256,arenix,10000,27.52,25.00,35.00,68.00
+fixed256,libc_malloc,10000,124.37,32.00,1561.00,2920.00
+mixed,arenix,10000,29.92,25.00,36.00,45.00
+mixed,libc_malloc,10000,71.45,32.00,1213.00,2518.00
+burst64_rewind,arenix,1000,233.89,225.00,316.00,345.00
+linked_traversal,arenix,100,17931.65,16727.00,59847.00,59847.00
+linked_traversal,libc_malloc,100,17204.26,16691.00,32312.00,32312.00

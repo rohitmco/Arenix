@@ -1,0 +1,7 @@
+build/
+build-asan/
+cmake-build-*/
+*.o
+*.a
+*.so
+.DS_Store
