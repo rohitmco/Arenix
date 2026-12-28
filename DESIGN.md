@@ -88,7 +88,7 @@ This policy is not the bump-pointer fast path: it uses metadata and may scan the
 
 ## 7. Tests and correctness evidence
 
-The local test executable covers 11 groups: lifecycle, alignment, growth and capacity limits, marks/rewind, reset reuse, prefaulting at creation and growth, explicit prefaulting, huge-page best-effort fallback, retained chunk reuse, optional policy behavior and invalid inputs. The optional policy tests verify hot/cold stream separation, repeated group allocation, epoch slot rotation, and LIFO reuse of a recently freed fitting block.
+The local test executable currently contains 15 groups: lifecycle, alignment, growth and capacity limits, marks/rewind, reset reuse, prefaulting at creation and growth, explicit prefaulting, prefault data preservation, small max-capacity handling, discarded-mark branch rejection, conditional required-huge-page large growth, huge-page best-effort fallback, retained chunk reuse, optional policy behavior and invalid inputs. The optional policy tests verify hot/cold stream separation, repeated group allocation, epoch slot rotation, and LIFO reuse of a recently freed fitting block.
 
 The local test executable currently contains 15 groups. The stale-mark regression now performs additional allocations after rewinding to the earlier mark before attempting the discarded mark. A conditional required-huge-page growth regression requests an object larger than the default chunk and verifies rounded 2 MiB mappings when the host has a reserved hugetlb pool. The following local configurations were previously reported as passing on the current Linux x86-64 container; this update has not yet been run in those configurations:
 
@@ -122,7 +122,7 @@ The benchmark does not yet gather hardware cache/TLB counters, minor/major fault
 3. Re-run benchmark workloads on target hardware, add tree/hash-map and order-book workloads, and collect hardware counters, page faults, system calls and memory overhead.
 4. Verify actual hugetlb allocation on a host with a configured 2 MiB hugetlb pool.
 5. Export complete, unedited AI conversation histories and declare any inline code-completion tools. The disclosure file is not a substitute for these exports.
-6. Preserve a genuine incremental Git history. The prior working artifact had no `.git` directory; the current repository can only record new commits from the point it is initialized. Historical commits must not be fabricated.
+6. The project is now hosted at `https://github.com/rohitmco/Arenix` on `main`. Its Git history begins with the repository's actual initialization and subsequent commits; no earlier history is claimed.
 7. Record the demonstration video separately; it is intentionally excluded from this package at the user's request.
 
 ## References
