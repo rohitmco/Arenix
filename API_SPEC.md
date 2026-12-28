@@ -8,12 +8,12 @@
 - `ra_create_ex(config, out)`: extended creation with `RA_CONFIG_PREFAULT`, `RA_CONFIG_HUGEPAGES`, and `RA_CONFIG_HUGEPAGES_REQUIRED`.
 - `ra_alloc(region, size, alignment)`: returns an aligned pointer or `NULL`; size zero is rejected; alignment zero selects `max_align_t`; explicit alignment must be a power of two.
 - `ra_reset`: clears logical usage and invalidates old marks, retaining chunks for reuse.
-- `ra_mark`: snapshots owner, current chunk, used offset, usage counters, generation and an opaque ancestry token. Each successful mark allocates retained metadata; allocation failure returns an invalid marker.
-- `ra_rewind`: restores a mark from the same region and generation only if it is on the active mark ancestry. Rewinding to an ancestor invalidates all descendant marks, even after later allocations grow usage again. Callers must treat marks as opaque and use only values returned by `ra_mark`.
+- `ra_mark`: snapshots owner, current chunk, used offset and usage counters in an opaque marker. Active mark snapshots are stored in a reusable geometrically grown stack; repeated marks at the current top position reuse the existing entry. Each new entry gets a monotonic ID so reused stack slots cannot validate stale markers. Stack growth may fail, in which case an invalid marker is returned.
+- `ra_rewind`: validates the marker's active-stack index and unique ID in O(1), restores its snapshot, and truncates all descendants. Stale markers remain invalid if a stack slot is later reused. Callers must treat marks as opaque and use only values returned by `ra_mark`.
 - `ra_get_stats`: fills current/peak usage, retained capacity, allocation count, chunk count, huge-page count and prefaulted-chunk count.
 - `ra_prefault`: touches every page in currently retained chunks and enables prefaulting on future growth.
 - `ra_capabilities`: reports implemented optional capabilities.
-- `ra_destroy`: unmaps all retained chunks and releases metadata.
+- `ra_destroy`: unmaps all retained chunks and releases the reusable mark-stack storage.
 
 ## Optional policy API (`include/region_alloc_ext.h`)
 
