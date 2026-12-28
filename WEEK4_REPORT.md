@@ -15,7 +15,7 @@
 - GCC Release build and CTest: passed.
 - GCC ASan + UBSan build and CTest: passed.
 - Clang Release build and CTest: passed.
-- Local test executable: 11 groups, including the optional policy tests.
+- Local test executable: 14 groups in the previously verified snapshot; latest branch adds a stale-mark branch regression and a conditional large required-huge-page growth test (15 groups total), which still need a fresh local rerun.
 - Benchmark smoke run: `./build/arenix_bench 10000`; raw results in `benchmark-results.csv`.
 
 ## Evidence limits
