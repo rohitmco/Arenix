@@ -8,8 +8,8 @@
 - `ra_create_ex(config, out)`: extended creation with `RA_CONFIG_PREFAULT`, `RA_CONFIG_HUGEPAGES`, and `RA_CONFIG_HUGEPAGES_REQUIRED`.
 - `ra_alloc(region, size, alignment)`: returns an aligned pointer or `NULL`; size zero is rejected; alignment zero selects `max_align_t`; explicit alignment must be a power of two.
 - `ra_reset`: clears logical usage and invalidates old marks, retaining chunks for reuse.
-- `ra_mark`: snapshots owner, current chunk, used offset, usage counters and generation.
-- `ra_rewind`: restores a mark from the same region and generation; callers must treat marks as opaque and use only values returned by `ra_mark`.
+- `ra_mark`: snapshots owner, current chunk, used offset, usage counters, generation and an opaque ancestry token. Each successful mark allocates retained metadata; allocation failure returns an invalid marker.
+- `ra_rewind`: restores a mark from the same region and generation only if it is on the active mark ancestry. Rewinding to an ancestor invalidates all descendant marks, even after later allocations grow usage again. Callers must treat marks as opaque and use only values returned by `ra_mark`.
 - `ra_get_stats`: fills current/peak usage, retained capacity, allocation count, chunk count, huge-page count and prefaulted-chunk count.
 - `ra_prefault`: touches every page in currently retained chunks and enables prefaulting on future growth.
 - `ra_capabilities`: reports implemented optional capabilities.
@@ -41,4 +41,4 @@ This interface is an explicit local design choice, not a claim about the unavail
 - Hot/cold segregation separates streams; it does not infer access frequency.
 - Epoch rotation is constant-time at the logical level and retains slot capacity; it does not reclaim physical mappings on each rotation.
 - Huge pages require Linux hugetlb support and reserved 2 MiB pages; best-effort mode falls back to ordinary pages.
-- Marker values are opaque. Forged/corrupted markers are outside the local contract.
+- Marker values are opaque. Rewind checks token ownership and ancestry; forged/corrupted markers are outside the local contract.
