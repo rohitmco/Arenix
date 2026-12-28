@@ -5,7 +5,7 @@
 | C11 static library target `region_alloc` | Implemented locally |
 | Core region allocation, reset, mark/rewind, growth, stats, chunk reuse | Implemented locally |
 | Optional hints, groups, epochs, free-list, huge pages, prefault | Implemented through provisional local interfaces |
-| Local tests | 15 test groups are present; prior baseline reported 14 groups passing, rerun after latest regression additions required |
+| Local tests | 16 test groups are present; the user reports the previous 15 pass, and the new 16th regression requires a fresh run |
 | GCC Release build | Passed |
 | GCC ASan/UBSan build | Passed |
 | Clang Release build | Passed |
