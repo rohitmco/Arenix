@@ -49,6 +49,31 @@ static void reset_pool_reuse(void){
     CHECK(after.total_capacity==before.total_capacity);
     ra_destroy(r);
 }
+static void prefault_preserves_data(void){
+    ra_region_t*r=NULL;ra_config_t c={4096,8192};unsigned char*p;
+    CHECK(ra_create(&c,&r)==0&&r);
+    p=(unsigned char*)ra_alloc(r,128,16);CHECK(p);
+    p[0]=0xAB;p[127]=0xCD;
+    CHECK(ra_prefault(r)==0);
+    CHECK(p[0]==0xAB&&p[127]==0xCD);
+    ra_destroy(r);
+}
+static void small_max_capacity(void){
+    ra_region_t*r=NULL;ra_config_t c={0,4096};ra_stats_t s;
+    CHECK(ra_create(&c,&r)==0&&r);
+    CHECK(ra_get_stats(r,&s)==0&&s.total_capacity==4096);
+    ra_destroy(r);
+}
+static void discarded_mark_rejected(void){
+    ra_region_t*r=NULL;ra_config_t c={4096,8192};ra_mark_t a,b;
+    CHECK(ra_create(&c,&r)==0&&r);
+    a=ra_mark(r);
+    CHECK(ra_alloc(r,64,8));
+    b=ra_mark(r);
+    CHECK(ra_rewind(r,a)==0);
+    CHECK(ra_rewind(r,b)==-1);
+    ra_destroy(r);
+}
 static void invalid(void){ra_region_t*r=NULL;ra_config_t c={64,32};ra_config_ex_t bad={{64,128},UINT32_C(0x80000000)};CHECK(ra_create(&c,&r)==-1&&!r);CHECK(ra_create(NULL,NULL)==-1);CHECK(!ra_alloc(NULL,1,8));CHECK(ra_create_ex(&bad,&r)==-1&&!r);}
 
 static void optional_features(void){
@@ -69,4 +94,4 @@ static void optional_features(void){
     ra_advanced_reset(x);ra_advanced_destroy(x);
 }
 
-int main(void){lifecycle();alignment();growth_limit();marks();reset_reuse();prefault_existing_and_future_chunks();explicit_prefault();hugepage_best_effort();reset_pool_reuse();optional_features();invalid();puts("Arenix tests: all 11 groups passed");return 0;}
+int main(void){lifecycle();alignment();growth_limit();marks();reset_reuse();prefault_existing_and_future_chunks();explicit_prefault();prefault_preserves_data();small_max_capacity();discarded_mark_rejected();hugepage_best_effort();reset_pool_reuse();optional_features();invalid();puts("Arenix tests: all 14 groups passed");return 0;}

@@ -67,9 +67,9 @@ static int prefault_mapping(unsigned char *memory, size_t length) {
     if (memory == NULL || length == 0u) return -1;
     /* Write one byte per page so the mapping is resident and writable. */
     for (offset = 0u; offset < length; offset += page) {
-        bytes[offset] = 0u;
+        bytes[offset] = bytes[offset];
     }
-    bytes[length - 1u] = 0u;
+    bytes[length - 1u] = bytes[length - 1u];
     return 0;
 }
 
@@ -196,6 +196,8 @@ int ra_create_ex(const ra_config_ex_t *config, ra_region_t **out_region) {
         if (config->base.chunk_size != 0u) chunk_size = config->base.chunk_size;
         max_capacity = config->base.max_capacity;
         flags = config->flags;
+        if (config->base.chunk_size == 0u && max_capacity != 0u &&
+            max_capacity < chunk_size) chunk_size = max_capacity;
     }
     if (chunk_size == 0u || (max_capacity != 0u && max_capacity < chunk_size) ||
         (flags & ~known_flags) != 0u) return -1;
@@ -318,7 +320,7 @@ int ra_rewind(ra_region_t *region, ra_mark_t marker) {
 
     /* Markers are opaque values returned by ra_mark; chunk nodes stay alive. */
     target = (ra_chunk_t *)(uintptr_t)marker.chunk;
-    if (marker.used > target->capacity) return -1;
+    if (marker.used > target->capacity || marker.total_used > region->used_bytes) return -1;
     target->used = marker.used;
     /* Later chunks are lazily reset by ra_alloc; rewind stays O(1). */
     region->current = target;
