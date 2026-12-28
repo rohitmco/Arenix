@@ -41,4 +41,4 @@ This interface is an explicit local design choice, not a claim about the unavail
 - Hot/cold segregation separates streams; it does not infer access frequency.
 - Epoch rotation is constant-time at the logical level and retains slot capacity; it does not reclaim physical mappings on each rotation.
 - Huge pages require Linux hugetlb support and reserved 2 MiB pages; best-effort mode falls back to ordinary pages.
-- Marker values are opaque. Rewind checks token ownership and ancestry; forged/corrupted markers are outside the local contract.
+- Marker values are opaque. Rewind validates the marker's active stack position and unique ID; forged/corrupted markers are outside the local contract.
