@@ -27,6 +27,7 @@ typedef struct ra_mark {
     size_t total_used;
     size_t allocation_count;
     uint64_t generation;
+    const void *token;
 } ra_mark_t;
 
 typedef struct ra_stats {
@@ -64,7 +65,7 @@ int ra_create_ex(const ra_config_ex_t *config, ra_region_t **out_region);
 void ra_destroy(ra_region_t *region);
 void *ra_alloc(ra_region_t *region, size_t size, size_t alignment);
 void ra_reset(ra_region_t *region);
-ra_mark_t ra_mark(const ra_region_t *region);
+ra_mark_t ra_mark(ra_region_t *region);
 int ra_rewind(ra_region_t *region, ra_mark_t marker);
 int ra_get_stats(const ra_region_t *region, ra_stats_t *out_stats);
 uint64_t ra_capabilities(void);
