@@ -65,13 +65,34 @@ static void small_max_capacity(void){
     ra_destroy(r);
 }
 static void discarded_mark_rejected(void){
-    ra_region_t*r=NULL;ra_config_t c={4096,8192};ra_mark_t a,b;
+    ra_region_t*r=NULL;ra_config_t c={4096,8192};ra_mark_t a,b,c_mark;
     CHECK(ra_create(&c,&r)==0&&r);
     a=ra_mark(r);
+    CHECK(a.token!=NULL);
     CHECK(ra_alloc(r,64,8));
     b=ra_mark(r);
+    CHECK(b.token!=NULL);
+    CHECK(ra_rewind(r,a)==0);
+    /* Grow beyond B's former usage: usage-only validation used to accept B here. */
+    CHECK(ra_alloc(r,256,16));
+    CHECK(ra_rewind(r,b)==-1);
+    /* A new mark on the new branch is valid, and the ancestor A remains valid. */
+    c_mark=ra_mark(r);
+    CHECK(c_mark.token!=NULL);
+    CHECK(ra_rewind(r,c_mark)==0);
     CHECK(ra_rewind(r,a)==0);
     CHECK(ra_rewind(r,b)==-1);
+    ra_destroy(r);
+}
+static void required_hugepage_large_growth(void){
+    ra_region_t*r=NULL;ra_config_ex_t c={{64u*1024u,0u},RA_CONFIG_HUGEPAGES_REQUIRED};
+    ra_stats_t stats;
+    /* Hosts without a reserved hugetlb pool cannot exercise the successful path. */
+    if(ra_create_ex(&c,&r)!=0)return;
+    CHECK(ra_alloc(r,2u*1024u*1024u+123u,64u));
+    CHECK(ra_get_stats(r,&stats)==0);
+    CHECK(stats.chunk_count>=2u);
+    CHECK(stats.huge_page_chunks==stats.chunk_count);
     ra_destroy(r);
 }
 static void invalid(void){ra_region_t*r=NULL;ra_config_t c={64,32};ra_config_ex_t bad={{64,128},UINT32_C(0x80000000)};CHECK(ra_create(&c,&r)==-1&&!r);CHECK(ra_create(NULL,NULL)==-1);CHECK(!ra_alloc(NULL,1,8));CHECK(ra_create_ex(&bad,&r)==-1&&!r);}
@@ -94,4 +115,4 @@ static void optional_features(void){
     ra_advanced_reset(x);ra_advanced_destroy(x);
 }
 
-int main(void){lifecycle();alignment();growth_limit();marks();reset_reuse();prefault_existing_and_future_chunks();explicit_prefault();prefault_preserves_data();small_max_capacity();discarded_mark_rejected();hugepage_best_effort();reset_pool_reuse();optional_features();invalid();puts("Arenix tests: all 14 groups passed");return 0;}
+int main(void){lifecycle();alignment();growth_limit();marks();reset_reuse();prefault_existing_and_future_chunks();explicit_prefault();prefault_preserves_data();small_max_capacity();discarded_mark_rejected();required_hugepage_large_growth();hugepage_best_effort();reset_pool_reuse();optional_features();invalid();puts("Arenix tests: all 15 groups passed");return 0;}
