@@ -84,6 +84,20 @@ static void discarded_mark_rejected(void){
     CHECK(ra_rewind(r,b)==-1);
     ra_destroy(r);
 }
+static void mark_stack_reuse(void){
+    ra_region_t*r=NULL;ra_config_t c={4096,8192};ra_mark_t stale;
+    CHECK(ra_create(&c,&r)==0&&r);
+    stale=ra_mark(r);
+    for(size_t i=0;i<200000u;i++){
+        ra_mark_t m=ra_mark(r);
+        CHECK(m.chunk!=NULL);
+        CHECK(ra_alloc(r,8,8));
+        CHECK(ra_rewind(r,m)==0);
+        if((i%128u)==127u)ra_reset(r);
+    }
+    CHECK(ra_rewind(r,stale)==-1);
+    ra_destroy(r);
+}
 static void required_hugepage_large_growth(void){
     ra_region_t*r=NULL;ra_config_ex_t c={{64u*1024u,0u},RA_CONFIG_HUGEPAGES_REQUIRED};
     ra_stats_t stats;
@@ -115,4 +129,4 @@ static void optional_features(void){
     ra_advanced_reset(x);ra_advanced_destroy(x);
 }
 
-int main(void){lifecycle();alignment();growth_limit();marks();reset_reuse();prefault_existing_and_future_chunks();explicit_prefault();prefault_preserves_data();small_max_capacity();discarded_mark_rejected();required_hugepage_large_growth();hugepage_best_effort();reset_pool_reuse();optional_features();invalid();puts("Arenix tests: all 15 groups passed");return 0;}
+int main(void){lifecycle();alignment();growth_limit();marks();reset_reuse();prefault_existing_and_future_chunks();explicit_prefault();prefault_preserves_data();small_max_capacity();discarded_mark_rejected();mark_stack_reuse();required_hugepage_large_growth();hugepage_best_effort();reset_pool_reuse();optional_features();invalid();puts("Arenix tests: all 16 groups passed");return 0;}
