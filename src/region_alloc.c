@@ -27,15 +27,13 @@ typedef struct ra_chunk {
     struct ra_chunk *next;
 } ra_chunk_t;
 
-typedef struct ra_mark_node {
+typedef struct ra_mark_entry {
     ra_chunk_t *chunk;
     size_t used;
     size_t total_used;
     size_t allocation_count;
-    uint64_t generation;
-    struct ra_mark_node *parent;
-    struct ra_mark_node *next;
-} ra_mark_node_t;
+    uint64_t id;
+} ra_mark_entry_t;
 
 struct ra_region {
     ra_chunk_t *first;
@@ -47,9 +45,11 @@ struct ra_region {
     size_t peak_used;
     size_t allocations;
     uint64_t generation;
+    uint64_t next_mark_id;
     uint32_t flags;
-    ra_mark_node_t *mark_nodes;
-    ra_mark_node_t *active_mark;
+    ra_mark_entry_t *marks;
+    size_t mark_count;
+    size_t mark_capacity;
 };
 
 static int is_power_of_two(size_t value) {
@@ -256,11 +256,7 @@ void ra_destroy(ra_region_t *region) {
         free(chunk);
         chunk = next;
     }
-    while (region->mark_nodes != NULL) {
-        ra_mark_node_t *next = region->mark_nodes->next;
-        free(region->mark_nodes);
-        region->mark_nodes = next;
-    }
+    free(region->marks);
     free(region);
 }
 
@@ -316,62 +312,72 @@ void ra_reset(ra_region_t *region) {
     region->current = region->first;
     region->used_bytes = 0u;
     region->allocations = 0u;
-    region->active_mark = NULL;
+    region->mark_count = 0u;
     region->generation++;
     if (region->generation == 0u) region->generation = 1u;
 }
 
-ra_mark_t ra_mark(ra_region_t *region) {
-    ra_mark_t marker = { NULL, NULL, 0u, 0u, 0u, 0u, NULL };
-    ra_mark_node_t *node;
-    if (region == NULL) return marker;
+ra_mark_t ra_mark(const ra_region_t *const_region) {
+    ra_mark_t marker = { NULL, NULL, 0u, 0u, 0u, 0u };
+    ra_region_t *region = (ra_region_t *)(uintptr_t)const_region;
+    ra_mark_entry_t *entry;
+    size_t index;
 
-    /* Keep immutable mark history so a rewind can invalidate discarded branches. */
-    node = (ra_mark_node_t *)calloc(1u, sizeof(*node));
-    if (node == NULL) return marker;
-    node->chunk = region->current;
-    node->used = region->current->used;
-    node->total_used = region->used_bytes;
-    node->allocation_count = region->allocations;
-    node->generation = region->generation;
-    node->parent = region->active_mark;
-    node->next = region->mark_nodes;
-    region->mark_nodes = node;
-    region->active_mark = node;
+    if (region == NULL || region->next_mark_id == UINT64_MAX) return marker;
+    if (region->mark_count == region->mark_capacity) {
+        size_t new_capacity = region->mark_capacity == 0u ? 16u : region->mark_capacity * 2u;
+        ra_mark_entry_t *new_marks;
+        if (new_capacity < region->mark_capacity ||
+            new_capacity > SIZE_MAX / sizeof(*new_marks)) return marker;
+        new_marks = (ra_mark_entry_t *)realloc(region->marks,
+                                                new_capacity * sizeof(*new_marks));
+        if (new_marks == NULL) return marker;
+        region->marks = new_marks;
+        region->mark_capacity = new_capacity;
+    }
+
+    index = region->mark_count++;
+    entry = &region->marks[index];
+    entry->chunk = region->current;
+    entry->used = region->current->used;
+    entry->total_used = region->used_bytes;
+    entry->allocation_count = region->allocations;
+    entry->id = ++region->next_mark_id;
 
     marker.owner = region;
-    marker.chunk = region->current;
-    marker.used = region->current->used;
-    marker.total_used = region->used_bytes;
-    marker.allocation_count = region->allocations;
-    marker.generation = region->generation;
-    marker.token = node;
+    /* The opaque chunk field carries a one-based stack index; never dereference it. */
+    marker.chunk = (const void *)(uintptr_t)(index + 1u);
+    marker.used = entry->used;
+    marker.total_used = entry->total_used;
+    marker.allocation_count = entry->allocation_count;
+    marker.generation = entry->id;
     return marker;
 }
 
 int ra_rewind(ra_region_t *region, ra_mark_t marker) {
-    ra_mark_node_t *node;
-    ra_mark_node_t *active;
-    if (region == NULL || marker.owner != region ||
-        marker.generation != region->generation || marker.token == NULL) return -1;
+    uintptr_t encoded_index;
+    size_t index;
+    ra_mark_entry_t *entry;
 
-    /* First establish that the opaque token belongs to this region. */
-    for (node = region->mark_nodes; node != NULL && node != marker.token;
-         node = node->next) {}
-    if (node == NULL || node->generation != region->generation) return -1;
+    if (region == NULL || marker.owner != region || marker.chunk == NULL) return -1;
+    encoded_index = (uintptr_t)marker.chunk;
+    if (encoded_index == 0u || encoded_index > region->mark_count) return -1;
+    index = (size_t)(encoded_index - 1u);
+    entry = &region->marks[index];
 
-    /* Only marks on the current ancestry are valid. Rewinding drops descendants. */
-    for (active = region->active_mark; active != NULL && active != node;
-         active = active->parent) {}
-    if (active == NULL) return -1;
+    /* The monotonic ID prevents a discarded stack slot from validating after reuse. */
+    if (entry->id != marker.generation ||
+        entry->used != marker.used ||
+        entry->total_used != marker.total_used ||
+        entry->allocation_count != marker.allocation_count ||
+        entry->chunk == NULL || entry->used > entry->chunk->capacity ||
+        entry->total_used > region->used_bytes) return -1;
 
-    if (node->chunk == NULL || node->used > node->chunk->capacity ||
-        node->total_used > region->used_bytes) return -1;
-    node->chunk->used = node->used;
-    region->current = node->chunk;
-    region->used_bytes = node->total_used;
-    region->allocations = node->allocation_count;
-    region->active_mark = node;
+    entry->chunk->used = entry->used;
+    region->current = entry->chunk;
+    region->used_bytes = entry->total_used;
+    region->allocations = entry->allocation_count;
+    region->mark_count = index + 1u;
     peak_update(region);
     return 0;
 }
