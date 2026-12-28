@@ -10,7 +10,7 @@ Arenix is a single-threaded C11 allocator project implementing a bump-pointer re
 - C11 static library target named `region_alloc`.
 - Aligned bump-pointer allocation fast path; no locks or system calls on a successful allocation in the current chunk.
 - Chunk growth with a maximum retained-capacity limit.
-- O(1) logical reset and marker rewind; chunks are retained and lazily reset for reuse.
+- O(1) logical reset; marker rewind validates the active mark ancestry and invalidates discarded branches; chunks are retained and lazily reset for reuse.
 - Statistics for retained capacity, current/peak used bytes, allocations, chunks, huge-page chunks and prefaulted chunks.
 - Anonymous `mmap` payloads and `munmap` destruction.
 
@@ -50,6 +50,8 @@ Results currently included are a single shared-container smoke run. Clock reads,
 
 ## Submission checklist (excluding requested video)
 
+The local suite currently contains 15 test groups. The regression suite includes stale-mark branch invalidation and a conditional required-huge-page large-growth test; the latter runs its success assertions only on hosts with a reserved 2 MiB hugetlb pool.
+
 - [x] CMake static library and local source/tests.
 - [x] Local standard, sanitizer and GCC/Clang builds.
 - [x] Optional feature implementations and local tests.
@@ -59,7 +61,7 @@ Results currently included are a single shared-container smoke run. Clock reads,
 - [ ] Run the official 23-test suite in standard and sanitizer modes.
 - [ ] Repeat benchmarks on target hardware and include required baselines/counters.
 - [ ] Attach complete, unedited AI chat exports and declare any code-completion tools.
-- [ ] Establish the authentic GitHub repository and preserve the real commit history.
+- [x] Establish the GitHub repository and push the project to `https://github.com/rohitmco/Arenix`.
 - [ ] Record video (intentionally excluded at the user's request).
 
 See `DESIGN.md`, `API_SPEC.md`, `WEEK2_REPORT.md`, and `WEEK4_REPORT.md` for details and evidence.
